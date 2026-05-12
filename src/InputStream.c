@@ -802,8 +802,10 @@ int LiSendMousePositionEvent(short x, short y, short referenceWidth, short refer
 
         holder->channelId = CTRL_CHANNEL_MOUSE;
 
-        // TODO: Send this as unreliable sequenced when we have a delayed reliable retransmission thread
-        holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
+        // Sunshine supports non-reliable ENet input packets. Avoid sending
+        // high-frequency absolute mouse motion reliably, so discrete mouse
+        // events like wheel and button input don't get stuck behind motion.
+        holder->enetPacketFlags = IS_SUNSHINE() ? 0 : ENET_PACKET_FLAG_RELIABLE;
 
         holder->packet.mouseMoveAbs.header.size = BE32(sizeof(NV_ABS_MOUSE_MOVE_PACKET) - sizeof(uint32_t));
         holder->packet.mouseMoveAbs.header.magic = LE32(MOUSE_MOVE_ABS_MAGIC);

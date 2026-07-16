@@ -537,6 +537,7 @@ static void reassembleFrame(int frameNumber) {
 
             // Notify the control connection
             connectionReceivedCompleteFrame(frameNumber);
+            notifyVideoFrameReceived();
 
             // Clear frame drops
             consecutiveFrameDrops = 0;

@@ -2,6 +2,8 @@
 
 #define FIRST_FRAME_MAX 1500
 #define FIRST_FRAME_TIMEOUT_SEC 10
+// TODO: Make this configurable or adaptive for very high-latency connections.
+#define MIDSTREAM_FRAME_TIMEOUT_SEC 10
 
 #define FIRST_FRAME_PORT 47996
 
@@ -19,6 +21,7 @@ static PLT_THREAD decoderThread;
 static bool receivedDataFromPeer;
 static uint64_t firstDataTimeMs;
 static bool receivedFullFrame;
+static uint64_t lastFullFrameTimeMs;
 
 // We can't request an IDR frame until the depacketizer knows
 // that a packet was lost. This timeout bounds the time that
@@ -42,6 +45,7 @@ void initializeVideoStream(void) {
     receivedDataFromPeer = false;
     firstDataTimeMs = 0;
     receivedFullFrame = false;
+    lastFullFrameTimeMs = 0;
 }
 
 // Clean up the video stream
@@ -176,6 +180,11 @@ static void VideoReceiveThreadProc(void* context) {
                 break;
             }
         }
+        else if (PltGetMillis() - lastFullFrameTimeMs >= MIDSTREAM_FRAME_TIMEOUT_SEC * 1000) {
+            Limelog("Terminating connection due to lack of a successful mid-stream video frame\n");
+            ListenerCallbacks.connectionTerminated(ML_ERROR_NO_VIDEO_FRAME);
+            break;
+        }
 #endif
 
         if (err < minSize) {
@@ -249,6 +258,11 @@ static void VideoReceiveThreadProc(void* context) {
 void notifyKeyFrameReceived(void) {
     // Remember that we got a full frame successfully
     receivedFullFrame = true;
+    lastFullFrameTimeMs = PltGetMillis();
+}
+
+void notifyVideoFrameReceived(void) {
+    lastFullFrameTimeMs = PltGetMillis();
 }
 
 // Decoder thread proc

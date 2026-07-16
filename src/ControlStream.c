@@ -112,6 +112,7 @@ static int lastIntervalLossPercentage;
 static int lastConnectionStatusUpdate;
 static uint32_t currentEnetSequenceNumber;
 static uint64_t firstFrameTimeMs;
+static uint64_t lastIdrFrameRequestTimeMs;
 
 static LINKED_BLOCKING_QUEUE invalidReferenceFrameTuples;
 static LINKED_BLOCKING_QUEUE frameFecStatusQueue;
@@ -317,6 +318,8 @@ static bool supportsIdrFrameRequest;
 
 #define LOSS_REPORT_INTERVAL_MS 50
 #define PERIODIC_PING_INTERVAL_MS 100
+// TODO: Make this adaptive using observed frame loss and recovery progress.
+#define IDR_FRAME_REQUEST_MIN_INTERVAL_MS 1000
 
 // Initializes the control stream
 int initializeControlStream(void) {
@@ -372,6 +375,7 @@ int initializeControlStream(void) {
     lastConnectionStatusUpdate = CONN_STATUS_OKAY;
     firstFrameTimeMs = 0;
     currentEnetSequenceNumber = 0;
+    lastIdrFrameRequestTimeMs = 0;
     usePeriodicPing = APP_VERSION_AT_LEAST(7, 1, 415);
     encryptionCtx = PltCreateCryptoContext();
     decryptionCtx = PltCreateCryptoContext();
@@ -1590,19 +1594,40 @@ static void invalidateRefFramesFunc(void* context) {
 
 static void requestIdrFrameFunc(void* context) {
     while (!PltIsThreadInterrupted(&requestIdrFrameThread)) {
+        uint64_t now;
+
         PltWaitForEvent(&idrFrameRequiredEvent);
-        PltClearEvent(&idrFrameRequiredEvent);
 
         if (stopping) {
             // Bail if we're stopping
             return;
         }
 
+        // Avoid a feedback loop where packet loss triggers repeated IDR requests,
+        // and the resulting large IDR frames make an already congested link worse.
+        // Keep the event signalled while sleeping so requests received during the
+        // cooldown are coalesced into the upcoming request.
+        now = PltGetMillis();
+        if (lastIdrFrameRequestTimeMs != 0 &&
+                now - lastIdrFrameRequestTimeMs < IDR_FRAME_REQUEST_MIN_INTERVAL_MS) {
+            PltSleepMsInterruptible(&requestIdrFrameThread,
+                                    (int)(IDR_FRAME_REQUEST_MIN_INTERVAL_MS -
+                                          (now - lastIdrFrameRequestTimeMs)));
+
+            if (stopping || PltIsThreadInterrupted(&requestIdrFrameThread)) {
+                return;
+            }
+        }
+
+        // Coalesce all requests that arrived during the cooldown above.
+        PltClearEvent(&idrFrameRequiredEvent);
+
         // Any pending reference frame invalidation requests are now redundant
         freeBasicLbqList(LbqFlushQueueItems(&invalidReferenceFrameTuples));
 
         // Request the IDR frame
         requestIdrFrame();
+        lastIdrFrameRequestTimeMs = PltGetMillis();
     }
 }
 

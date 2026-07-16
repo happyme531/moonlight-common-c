@@ -139,6 +139,7 @@ void notifyFrameLost(unsigned int frameNumber, bool speculative);
 void initializeVideoStream(void);
 void destroyVideoStream(void);
 void notifyKeyFrameReceived(void);
+void notifyVideoFrameReceived(void);
 int startVideoStream(void* rendererContext, int drFlags);
 void stopVideoStream(void);
 
